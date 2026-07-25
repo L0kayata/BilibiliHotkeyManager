@@ -71,6 +71,69 @@ function handleKeyUp(event) {
     }
 }
 
+// 判断单个元素是否可输入
+function isEditableElement(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+        return false;
+    }
+
+    const tag = node.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        return true;
+    }
+
+    // isContentEditable 会同时覆盖 contenteditable="" / "true" / "plaintext-only"
+    // 以及从祖先继承可编辑状态的子元素
+    if (node.isContentEditable) {
+        return true;
+    }
+
+    // 兜底：某些自定义组件只写属性、样式未生效时 isContentEditable 可能为 false
+    const ce = node.getAttribute && node.getAttribute('contenteditable');
+    if (ce !== null && ce !== 'false') {
+        return true;
+    }
+
+    // ARIA 文本框（部分富文本组件用它标记输入区）
+    if (node.getAttribute && node.getAttribute('role') === 'textbox') {
+        return true;
+    }
+
+    return false;
+}
+
+// 递归穿透 shadow root 找到真正获得焦点的元素
+function getDeepActiveElement() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+    }
+    return el;
+}
+
+// 判断事件是否来自输入区域
+// B站评论框（bili-comment-box > bili-comment-rich-textarea > .brt-editor）位于
+// 嵌套的 open shadow DOM 内，事件冒泡到 document 时 event.target 会被重定向成
+// 最外层宿主元素 <bili-comment-box>，因此必须用 composedPath 取真实路径
+function isEventFromEditable(event) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    for (const node of path) {
+        if (node === document || node === window) {
+            break;
+        }
+        if (isEditableElement(node)) {
+            return true;
+        }
+    }
+
+    // composedPath 为空（closed shadow root）或 target 不是编辑区（如输入法候选、@弹窗）时的兜底
+    if (isEditableElement(getDeepActiveElement())) {
+        return true;
+    }
+
+    return false;
+}
+
 // 判断是否应该拦截按键
 function shouldBlockKey(event) {
     // 检查是否为目标按键
@@ -101,12 +164,7 @@ function shouldBlockKey(event) {
     }
 
     // 排除特殊情况：在输入框中
-    const target = event.target;
-    if (target && (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.contentEditable === 'true'
-    )) {
+    if (isEventFromEditable(event)) {
         return false;
     }
 
@@ -214,15 +272,10 @@ function updateWheelInterception() {
 // 处理滚轮事件（只有在需要拦截时才会被调用）
 function handleWheel(event) {
     // 排除在输入框中的滚轮事件
-    const target = event.target;
-    if (target && (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.contentEditable === 'true'
-    )) {
+    if (isEventFromEditable(event)) {
         return;
     }
-    
+
     event.stopPropagation();
     event.preventDefault();
     console.log('BilibiliHotkeyManager: 已拦截全屏滚轮事件');
